@@ -5,10 +5,12 @@ import com.intellij.credentialStore.CredentialAttributes;
 import com.intellij.credentialStore.Credentials;
 import com.intellij.ide.passwordSafe.PasswordSafe;
 import com.intellij.openapi.application.ApplicationManager;
+import com.intellij.openapi.application.ModalityState;
 import com.intellij.openapi.components.PersistentStateComponent;
 import com.intellij.openapi.components.Service;
 import com.intellij.openapi.components.State;
 import com.intellij.openapi.components.Storage;
+import com.intellij.util.messages.Topic;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.ArrayList;
@@ -22,6 +24,12 @@ import java.net.URI;
 @Service(Service.Level.APP)
 @State(name = "GitMultiAccount", storages = @Storage("git-multi-account.xml"))
 public final class GitAccountService implements PersistentStateComponent<GitAccountService.State> {
+    public interface Listener {
+        void accountsChanged();
+    }
+
+    public static final Topic<Listener> ACCOUNTS_CHANGED =
+            Topic.create("Git Multi Account changes", Listener.class, Topic.BroadcastDirection.NONE);
     private static final String PASSWORD_KEY_PREFIX = "git-multi-account:";
     private State state = new State();
 
@@ -86,20 +94,26 @@ public final class GitAccountService implements PersistentStateComponent<GitAcco
 
     public void saveAccount(String id, String name, String host, String username, String password) {
         AccountState target = find(id);
-        if (target == null) {
+        boolean newAccount = target == null;
+        if (newAccount) {
             target = new AccountState();
             target.id = UUID.randomUUID().toString();
+        }
+        PasswordSafe.getInstance().set(credentialsFor(target.id), new Credentials(username, password));
+        if (newAccount) {
             state.accounts.add(target);
         }
         target.name = name;
         target.host = host;
         target.username = username;
-        PasswordSafe.getInstance().set(credentialsFor(target.id), new Credentials(username, password));
+        notifyAccountsChanged();
     }
 
     public void deleteAccount(String id) {
-        state.accounts.removeIf(account -> account.id.equals(id));
         PasswordSafe.getInstance().set(credentialsFor(id), null);
+        if (state.accounts.removeIf(account -> account.id.equals(id))) {
+            notifyAccountsChanged();
+        }
     }
 
     public synchronized void moveAccount(String id, String anchorId, boolean afterAnchor) {
@@ -109,13 +123,24 @@ public final class GitAccountService implements PersistentStateComponent<GitAcco
             state.accounts.remove(moved);
             int anchorIndex = state.accounts.indexOf(anchor);
             state.accounts.add(afterAnchor ? anchorIndex + 1 : anchorIndex, moved);
+            notifyAccountsChanged();
         }
     }
 
     public synchronized void setDisabled(String id, boolean disabled) {
         AccountState account = find(id);
-        if (account != null) {
+        if (account != null && account.disabled != disabled) {
             account.disabled = disabled;
+            notifyAccountsChanged();
+        }
+    }
+
+    private void notifyAccountsChanged() {
+        var application = ApplicationManager.getApplication();
+        if (application.isDispatchThread()) {
+            application.getMessageBus().syncPublisher(ACCOUNTS_CHANGED).accountsChanged();
+        } else {
+            application.invokeLater(this::notifyAccountsChanged, ModalityState.any(), application.getDisposed());
         }
     }
 
@@ -163,6 +188,7 @@ public final class GitAccountService implements PersistentStateComponent<GitAcco
                 account.isDefault = false;
             }
         }
+        notifyAccountsChanged();
     }
 
     public static class State {

@@ -8,6 +8,7 @@ import com.intellij.openapi.actionSystem.ActionManager;
 import com.intellij.openapi.actionSystem.ActionToolbar;
 import com.intellij.openapi.actionSystem.AnActionEvent;
 import com.intellij.openapi.actionSystem.DefaultActionGroup;
+import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.project.DumbAwareAction;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.ui.Messages;
@@ -16,6 +17,8 @@ import com.intellij.openapi.wm.ToolWindowFactory;
 import com.intellij.ui.RowsDnDSupport;
 import com.intellij.ui.components.JBList;
 import com.intellij.ui.components.JBScrollPane;
+import com.intellij.ui.content.Content;
+import com.intellij.ui.content.ContentManager;
 import com.intellij.util.ui.EditableModel;
 import com.intellij.util.ui.JBUI;
 import com.intellij.util.ui.UIUtil;
@@ -42,9 +45,13 @@ import java.util.function.Predicate;
 public final class GitAccountsToolWindowFactory implements ToolWindowFactory {
     @Override
     public void createToolWindowContent(@NotNull Project project, @NotNull ToolWindow toolWindow) {
-        toolWindow.getContentManager().addContent(
-                toolWindow.getContentManager().getFactory().createContent(new GitAccountsPanel(), "", false)
-        );
+        GitAccountsPanel panel = new GitAccountsPanel();
+        ContentManager manager = toolWindow.getContentManager();
+        Content content = manager.getFactory().createContent(panel, "", false);
+        ApplicationManager.getApplication().getMessageBus().connect(content)
+                .subscribe(GitAccountService.ACCOUNTS_CHANGED, panel::refresh);
+        panel.refresh();
+        manager.addContent(content);
     }
 
     private static final class GitAccountsPanel extends JPanel implements EditableModel {
@@ -73,7 +80,6 @@ public final class GitAccountsToolWindowFactory implements ToolWindowFactory {
                     toolbar.updateActionsImmediately();
                 }
             });
-            refresh();
         }
 
         private ActionToolbar createToolbar() {
@@ -137,7 +143,6 @@ public final class GitAccountsToolWindowFactory implements ToolWindowFactory {
             GitAccount selected = accountList.getSelectedValue();
             if (selected != null) {
                 service.setDisabled(selected.id(), !selected.disabled());
-                refresh();
             }
         }
 
@@ -161,7 +166,6 @@ public final class GitAccountsToolWindowFactory implements ToolWindowFactory {
                     Messages.showErrorDialog(this, "All fields are required.", "Invalid account");
                 } else {
                     service.saveAccount(existing == null ? null : existing.id(), name.getText().trim(), host.getText().trim(), username.getText().trim(), new String(password.getPassword()));
-                    refresh();
                 }
             }
         }
@@ -179,7 +183,6 @@ public final class GitAccountsToolWindowFactory implements ToolWindowFactory {
             GitAccount selected = accountList.getModel().getElementAt(index);
             if (selected != null && Messages.showYesNoDialog(this, "Delete '" + selected.name() + "'?", "Delete Git account", Messages.getQuestionIcon()) == Messages.YES) {
                 service.deleteAccount(selected.id());
-                refresh();
             }
         }
 
@@ -195,7 +198,6 @@ public final class GitAccountsToolWindowFactory implements ToolWindowFactory {
                 GitAccount moved = accountList.getModel().getElementAt(from);
                 GitAccount anchor = accountList.getModel().getElementAt(to);
                 service.moveAccount(moved.id(), anchor.id(), from < to);
-                refresh();
             }
         }
 
