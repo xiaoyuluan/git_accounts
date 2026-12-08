@@ -1,0 +1,33 @@
+<idea-plugin>
+    <id>com.xiaoyu.gitaccounts</id>
+    <name>Git Multi Account</name>
+    <vendor email="1984690425@qq.com">xiaoyu</vendor>
+
+    <description><![CDATA[
+        Securely manage multiple Git usernames and passwords/tokens with IntelliJ Password Safe.
+    ]]></description>
+
+    <depends>com.intellij.modules.platform</depends>
+    <depends>com.intellij.modules.vcs</depends>
+    <depends>Git4Idea</depends>
+
+    <extensions defaultExtensionNs="Git4Idea">
+        <GitHttpAuthDataProvider implementation="com.example.gitaccounts.auth.GitMultiAccountAuthProvider"/>
+    </extensions>
+
+    <extensions defaultExtensionNs="com.intellij">
+        <toolWindow id="Git Accounts"
+                    anchor="right"
+                    factoryClass="com.example.gitaccounts.ui.GitAccountsToolWindowFactory"
+                    secondary="true"/>
+    </extensions>
+
+    <actions>
+        <action id="GitAccounts.ChooseAccount"
+                class="com.example.gitaccounts.actions.ChooseGitAccountAction"
+                text="Choose Git Account"
+                description="Choose a saved Git account and copy its credentials">
+            <add-to-group group-id="ToolsMenu" anchor="last"/>
+        </action>
+    </actions>
+</idea-plugin>
