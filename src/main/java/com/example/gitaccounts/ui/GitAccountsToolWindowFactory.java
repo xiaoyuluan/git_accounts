@@ -3,79 +3,119 @@ package com.example.gitaccounts.ui;
 import com.example.gitaccounts.model.GitAccount;
 import com.example.gitaccounts.service.GitAccountService;
 import com.intellij.credentialStore.Credentials;
+import com.intellij.icons.AllIcons;
+import com.intellij.openapi.actionSystem.ActionManager;
+import com.intellij.openapi.actionSystem.ActionToolbar;
+import com.intellij.openapi.actionSystem.AnActionEvent;
+import com.intellij.openapi.actionSystem.DefaultActionGroup;
+import com.intellij.openapi.project.DumbAwareAction;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.ui.Messages;
 import com.intellij.openapi.wm.ToolWindow;
 import com.intellij.openapi.wm.ToolWindowFactory;
+import com.intellij.ui.RowsDnDSupport;
 import com.intellij.ui.components.JBList;
 import com.intellij.ui.components.JBScrollPane;
+import com.intellij.util.ui.EditableModel;
 import com.intellij.util.ui.JBUI;
+import com.intellij.util.ui.UIUtil;
 import org.jetbrains.annotations.NotNull;
 
-import javax.swing.JButton;
+import javax.swing.Icon;
 import javax.swing.JLabel;
+import javax.swing.JList;
 import javax.swing.JPanel;
 import javax.swing.JPasswordField;
 import javax.swing.JOptionPane;
 import javax.swing.JTextField;
+import javax.swing.ListCellRenderer;
+import javax.swing.ListSelectionModel;
 import java.awt.BorderLayout;
+import java.awt.Color;
+import java.awt.Component;
+import java.awt.Font;
 import java.awt.GridLayout;
 import java.awt.datatransfer.StringSelection;
 import java.awt.Toolkit;
+import java.util.function.Predicate;
 
 public final class GitAccountsToolWindowFactory implements ToolWindowFactory {
     @Override
     public void createToolWindowContent(@NotNull Project project, @NotNull ToolWindow toolWindow) {
         toolWindow.getContentManager().addContent(
-                toolWindow.getContentManager().getFactory().createContent(new GitAccountsPanel(), "Accounts", false)
+                toolWindow.getContentManager().getFactory().createContent(new GitAccountsPanel(), "", false)
         );
     }
 
-    private static final class GitAccountsPanel extends JPanel {
-        private static final String DISABLE = "Disable";
-        private static final String ENABLE = "Enable";
+    private static final class GitAccountsPanel extends JPanel implements EditableModel {
         private final GitAccountService service = GitAccountService.getInstance();
-        private final JBList<GitAccount> accountList = new JBList<>();
-        private final JButton toggle = new JButton(DISABLE);
-        private final JButton defaultButton = new JButton("Set default");
-        private final JButton copy = new JButton("Copy credentials");
+        private final JBList<GitAccount> accountList = new JBList<GitAccount>() {
+            @Override
+            public boolean getScrollableTracksViewportWidth() {
+                return true;
+            }
+        };
+        private final ActionToolbar toolbar;
 
         private GitAccountsPanel() {
-            super(new BorderLayout(8, 8));
-            setBorder(JBUI.Borders.empty(8));
+            super(new BorderLayout());
+            accountList.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
             accountList.setEmptyText("No saved Git accounts");
-            accountList.setCellRenderer((list, value, index, selected, focused) -> {
-                String status = value.disabled() ? " [Disabled]" : "";
-                JLabel label = new JLabel(value.name() + status + "  —  " + value.username() + "@" + value.host());
-                label.setBorder(JBUI.Borders.empty(4));
-                if (selected) {
-                    label.setOpaque(true);
-                    label.setBackground(list.getSelectionBackground());
-                    label.setForeground(list.getSelectionForeground());
-                }
-                return label;
-            });
+            accountList.setCellRenderer(new AccountRow());
+            accountList.setToolTipText("Drag accounts up or down to change their priority");
+            RowsDnDSupport.install(accountList, this);
+            toolbar = createToolbar();
+            toolbar.setTargetComponent(accountList);
+            add(toolbar.getComponent(), BorderLayout.NORTH);
             add(new JBScrollPane(accountList), BorderLayout.CENTER);
-
-            JPanel buttons = new JPanel(new GridLayout(0, 3, 4, 4));
-            JButton add = new JButton("Add");
-            JButton edit = new JButton("Edit");
-            JButton delete = new JButton("Delete");
-            accountList.addListSelectionListener(event -> updateButtons());
-            add.addActionListener(event -> showEditor(null));
-            edit.addActionListener(event -> showEditor(accountList.getSelectedValue()));
-            delete.addActionListener(event -> deleteSelected());
-            defaultButton.addActionListener(event -> setDefault());
-            toggle.addActionListener(event -> toggleSelected());
-            copy.addActionListener(event -> copySelected());
-            buttons.add(add);
-            buttons.add(edit);
-            buttons.add(delete);
-            buttons.add(toggle);
-            buttons.add(defaultButton);
-            buttons.add(copy);
-            add(buttons, BorderLayout.SOUTH);
+            accountList.addListSelectionListener(event -> {
+                if (!event.getValueIsAdjusting()) {
+                    toolbar.updateActionsImmediately();
+                }
+            });
             refresh();
+        }
+
+        private ActionToolbar createToolbar() {
+            DefaultActionGroup group = new DefaultActionGroup();
+            group.add(action("Add account", AllIcons.General.Add, account -> true, this::addRow));
+            group.add(action("Edit account", AllIcons.Actions.Edit, account -> account != null,
+                    () -> showEditor(accountList.getSelectedValue())));
+            group.add(action("Delete account", AllIcons.General.Remove, account -> account != null,
+                    () -> removeRow(accountList.getSelectedIndex())));
+            group.addSeparator();
+            group.add(new DumbAwareAction("Disable account", null, AllIcons.Actions.Suspend) {
+                @Override
+                public void update(@NotNull AnActionEvent event) {
+                    GitAccount account = accountList.getSelectedValue();
+                    boolean disabled = account != null && account.disabled();
+                    event.getPresentation().setEnabled(account != null);
+                    event.getPresentation().setText(disabled ? "Enable account" : "Disable account");
+                    event.getPresentation().setIcon(disabled ? AllIcons.Actions.Resume : AllIcons.Actions.Suspend);
+                }
+
+                @Override
+                public void actionPerformed(@NotNull AnActionEvent event) {
+                    toggleSelected();
+                }
+            });
+            group.add(action("Copy credentials", AllIcons.Actions.Copy,
+                    account -> account != null && !account.disabled(), this::copySelected));
+            return ActionManager.getInstance().createActionToolbar("GitAccounts.Toolbar", group, true);
+        }
+
+        private DumbAwareAction action(String text, Icon icon, Predicate<GitAccount> enabled, Runnable perform) {
+            return new DumbAwareAction(text, null, icon) {
+                @Override
+                public void update(@NotNull AnActionEvent event) {
+                    event.getPresentation().setEnabled(enabled.test(accountList.getSelectedValue()));
+                }
+
+                @Override
+                public void actionPerformed(@NotNull AnActionEvent event) {
+                    perform.run();
+                }
+            };
         }
 
         private void refresh() {
@@ -90,16 +130,7 @@ public final class GitAccountsToolWindowFactory implements ToolWindowFactory {
                     }
                 }
             }
-            updateButtons();
-        }
-
-        private void updateButtons() {
-            GitAccount selected = accountList.getSelectedValue();
-            boolean disabled = selected != null && selected.disabled();
-            toggle.setEnabled(selected != null);
-            toggle.setText(disabled ? ENABLE : DISABLE);
-            defaultButton.setEnabled(selected != null && !disabled);
-            copy.setEnabled(selected != null && !disabled);
+            toolbar.updateActionsImmediately();
         }
 
         private void toggleSelected() {
@@ -129,24 +160,41 @@ public final class GitAccountsToolWindowFactory implements ToolWindowFactory {
                 if (name.getText().isBlank() || host.getText().isBlank() || username.getText().isBlank() || password.getPassword().length == 0) {
                     Messages.showErrorDialog(this, "All fields are required.", "Invalid account");
                 } else {
-                    service.saveAccount(existing == null ? null : existing.id(), name.getText().trim(), host.getText().trim(), username.getText().trim(), new String(password.getPassword()), existing != null && existing.isDefault());
+                    service.saveAccount(existing == null ? null : existing.id(), name.getText().trim(), host.getText().trim(), username.getText().trim(), new String(password.getPassword()));
                     refresh();
                 }
             }
         }
 
-        private void deleteSelected() {
-            GitAccount selected = accountList.getSelectedValue();
+        @Override
+        public void addRow() {
+            showEditor(null);
+        }
+
+        @Override
+        public void removeRow(int index) {
+            if (index < 0 || index >= accountList.getModel().getSize()) {
+                return;
+            }
+            GitAccount selected = accountList.getModel().getElementAt(index);
             if (selected != null && Messages.showYesNoDialog(this, "Delete '" + selected.name() + "'?", "Delete Git account", Messages.getQuestionIcon()) == Messages.YES) {
                 service.deleteAccount(selected.id());
                 refresh();
             }
         }
 
-        private void setDefault() {
-            GitAccount selected = accountList.getSelectedValue();
-            if (selected != null) {
-                service.setDefault(selected.id());
+        @Override
+        public boolean canExchangeRows(int from, int to) {
+            int size = accountList.getModel().getSize();
+            return from >= 0 && from < size && to >= 0 && to < size && from != to;
+        }
+
+        @Override
+        public void exchangeRows(int from, int to) {
+            if (canExchangeRows(from, to)) {
+                GitAccount moved = accountList.getModel().getElementAt(from);
+                GitAccount anchor = accountList.getModel().getElementAt(to);
+                service.moveAccount(moved.id(), anchor.id(), from < to);
                 refresh();
             }
         }
@@ -160,6 +208,46 @@ public final class GitAccountsToolWindowFactory implements ToolWindowFactory {
                     Messages.showInfoMessage(this, "Username and password/token copied to clipboard.", "Git account");
                 }
             }
+        }
+    }
+
+    private static final class AccountRow extends JPanel implements ListCellRenderer<GitAccount> {
+        private final JLabel name = new JLabel();
+        private final JLabel details = new JLabel();
+        private final JLabel status = new JLabel();
+
+        private AccountRow() {
+            super(new BorderLayout(JBUI.scale(8), 0));
+            setBorder(JBUI.Borders.empty(6, 10));
+            JPanel identity = new JPanel(new GridLayout(2, 1, 0, JBUI.scale(2)));
+            identity.setOpaque(false);
+            name.putClientProperty("html.disable", true);
+            details.putClientProperty("html.disable", true);
+            identity.add(name);
+            identity.add(details);
+            add(identity, BorderLayout.CENTER);
+            add(status, BorderLayout.EAST);
+        }
+
+        @Override
+        public Component getListCellRendererComponent(JList<? extends GitAccount> list, GitAccount account,
+                                                       int index, boolean selected, boolean focused) {
+            Color foreground = selected ? list.getSelectionForeground() : list.getForeground();
+            Color secondary = selected ? foreground : UIUtil.getContextHelpForeground();
+            setBackground(selected ? list.getSelectionBackground() : list.getBackground());
+            name.setText(account.name());
+            name.setFont(list.getFont().deriveFont(Font.BOLD));
+            name.setForeground(account.disabled() ? secondary : foreground);
+            details.setText(account.username() + "   ·   " + account.host());
+            details.setFont(JBUI.Fonts.smallFont());
+            details.setForeground(secondary);
+            String state = account.disabled() ? "Disabled" : "";
+            status.setText(state);
+            status.setVisible(!state.isEmpty());
+            status.setFont(JBUI.Fonts.smallFont());
+            status.setForeground(account.disabled() ? secondary : foreground);
+            getAccessibleContext().setAccessibleName(account.name() + ", " + details.getText() + " " + state);
+            return this;
         }
     }
 }

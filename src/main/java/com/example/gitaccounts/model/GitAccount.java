@@ -7,15 +7,13 @@ public final class GitAccount {
     private final String name;
     private final String host;
     private final String username;
-    private final boolean isDefault;
     private final boolean disabled;
 
-    public GitAccount(String id, String name, String host, String username, boolean isDefault, boolean disabled) {
+    public GitAccount(String id, String name, String host, String username, boolean disabled) {
         this.id = id;
         this.name = name;
         this.host = host;
         this.username = username;
-        this.isDefault = isDefault;
         this.disabled = disabled;
     }
 
@@ -35,10 +33,6 @@ public final class GitAccount {
         return username;
     }
 
-    public boolean isDefault() {
-        return isDefault;
-    }
-
     public boolean disabled() {
         return disabled;
     }
@@ -52,19 +46,19 @@ public final class GitAccount {
             return false;
         }
         GitAccount account = (GitAccount) other;
-        return isDefault == account.isDefault && disabled == account.disabled
+        return disabled == account.disabled
                 && Objects.equals(id, account.id) && Objects.equals(name, account.name)
                 && Objects.equals(host, account.host) && Objects.equals(username, account.username);
     }
 
     @Override
     public int hashCode() {
-        return Objects.hash(id, name, host, username, isDefault, disabled);
+        return Objects.hash(id, name, host, username, disabled);
     }
 
     @Override
     public String toString() {
         return "GitAccount[id=" + id + ", name=" + name + ", host=" + host + ", username=" + username
-                + ", isDefault=" + isDefault + ", disabled=" + disabled + "]";
+                + ", disabled=" + disabled + "]";
     }
 }

@@ -13,6 +13,7 @@ import org.jetbrains.annotations.Nullable;
 
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.List;
 import java.util.UUID;
 import java.util.Locale;
@@ -40,7 +41,7 @@ public final class GitAccountService implements PersistentStateComponent<GitAcco
         List<GitAccount> result = new ArrayList<>();
         for (AccountState account : state.accounts) {
             if (includeDisabled || !account.disabled) {
-                result.add(new GitAccount(account.id, account.name, account.host, account.username, account.isDefault, account.disabled));
+                result.add(new GitAccount(account.id, account.name, account.host, account.username, account.disabled));
             }
         }
         return Collections.unmodifiableList(result);
@@ -83,7 +84,7 @@ public final class GitAccountService implements PersistentStateComponent<GitAcco
         return candidate.toLowerCase(Locale.ROOT);
     }
 
-    public void saveAccount(String id, String name, String host, String username, String password, boolean isDefault) {
+    public void saveAccount(String id, String name, String host, String username, String password) {
         AccountState target = find(id);
         if (target == null) {
             target = new AccountState();
@@ -93,10 +94,6 @@ public final class GitAccountService implements PersistentStateComponent<GitAcco
         target.name = name;
         target.host = host;
         target.username = username;
-        target.isDefault = isDefault;
-        if (isDefault) {
-            clearDefaultExcept(target.id);
-        }
         PasswordSafe.getInstance().set(credentialsFor(target.id), new Credentials(username, password));
     }
 
@@ -105,11 +102,13 @@ public final class GitAccountService implements PersistentStateComponent<GitAcco
         PasswordSafe.getInstance().set(credentialsFor(id), null);
     }
 
-    public synchronized void setDefault(String id) {
-        AccountState target = find(id);
-        if (target != null && !target.disabled) {
-            clearDefaultExcept(id);
-            target.isDefault = true;
+    public synchronized void moveAccount(String id, String anchorId, boolean afterAnchor) {
+        AccountState moved = find(id);
+        AccountState anchor = find(anchorId);
+        if (moved != null && anchor != null && moved != anchor) {
+            state.accounts.remove(moved);
+            int anchorIndex = state.accounts.indexOf(anchor);
+            state.accounts.add(afterAnchor ? anchorIndex + 1 : anchorIndex, moved);
         }
     }
 
@@ -134,14 +133,6 @@ public final class GitAccountService implements PersistentStateComponent<GitAcco
         return credentials;
     }
 
-    private void clearDefaultExcept(String id) {
-        for (AccountState account : state.accounts) {
-            if (!account.id.equals(id)) {
-                account.isDefault = false;
-            }
-        }
-    }
-
     private AccountState find(String id) {
         for (AccountState account : state.accounts) {
             if (account.id.equals(id)) {
@@ -161,10 +152,16 @@ public final class GitAccountService implements PersistentStateComponent<GitAcco
     }
 
     @Override
-    public void loadState(State state) {
+    public synchronized void loadState(State state) {
         this.state = state == null ? new State() : state;
         if (this.state.accounts == null) {
             this.state.accounts = new ArrayList<>();
+        } else {
+            // Preserve the old preferred account when upgrading to list-based priority.
+            this.state.accounts.sort(Comparator.comparing((AccountState account) -> !account.isDefault));
+            for (AccountState account : this.state.accounts) {
+                account.isDefault = false;
+            }
         }
     }
 

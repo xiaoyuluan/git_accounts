@@ -12,7 +12,6 @@ import git4idea.remote.GitHttpAuthDataProvider;
 import org.jetbrains.annotations.Nullable;
 
 import java.net.URI;
-import java.util.Comparator;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -56,7 +55,6 @@ public final class GitMultiAccountAuthProvider implements GitHttpAuthDataProvide
         if (accounts.size() == 1) {
             return accounts.get(0);
         }
-        accounts.sort(Comparator.comparing(GitAccount::isDefault).reversed());
         String[] names = accounts.stream().map(GitAccount::name).toArray(String[]::new);
         AtomicInteger selectedIndex = new AtomicInteger(-1);
         Runnable chooser = () -> selectedIndex.set(Messages.showChooseDialog(
